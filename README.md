@@ -18,18 +18,38 @@ theorem Tree.mirror_mirror (t : Tree) : t.mirror.mirror = t := by
 becomes, in the paper, a theorem with a proof "by induction on t", a base case, an inductive
 step with its two induction hypotheses, and a chain of rewritings naming what justifies each.
 
+## Samples
+
+Read what Heddle produces without installing anything:
+
+| Lean source | Paper | Exact listing |
+| --- | --- | --- |
+| [Basics.lean](examples/Basics.lean) | [PDF](samples/Basics/Basics.pdf) · [LaTeX](samples/Basics/Basics.tex) | [Basics.exact.md](samples/Basics/Basics.exact.md) |
+| [Features.lean](examples/Features.lean) | [PDF](samples/Features/Features.pdf) · [LaTeX](samples/Features/Features.tex) | [Features.exact.md](samples/Features/Features.exact.md) |
+| [Structures.lean](examples/Structures.lean) | [PDF](samples/Structures/Structures.pdf) · [LaTeX](samples/Structures/Structures.tex) | [Structures.exact.md](samples/Structures/Structures.exact.md) |
+
 ## Requirements
 
 - **Lean 4.35.0 or newer**, installed with [elan](https://lean-lang.org/install/).
   Heddle uses the `leanexport` program that ships with these versions.
-- **Rust**, to build Heddle. It has no other dependencies.
 - **pdflatex**, only if you want PDFs.
 
 ## Install
 
-```sh
-cargo install --path .
-```
+Download the archive for your system from the [latest release](../../releases/latest),
+unpack it, and put `heddle` (`heddle.exe` on Windows) in a folder on your `PATH`.
+
+| System | Archive |
+| --- | --- |
+| Windows | `heddle-windows-x86_64.zip` |
+| Linux | `heddle-linux-x86_64.tar.gz`, `heddle-linux-arm64.tar.gz` |
+| macOS | `heddle-macos-arm64.tar.gz` (Apple silicon), `heddle-macos-x86_64.tar.gz` (Intel) |
+
+The binaries are not code-signed. Windows may show a SmartScreen warning ("More info",
+then "Run anyway"). On macOS, run `xattr -d com.apple.quarantine heddle` once.
+
+To build from source instead, install [Rust](https://rustup.rs) and run
+`cargo install --path .`. Heddle has no other dependencies.
 
 ## Use
 
@@ -129,7 +149,8 @@ cargo test          # needs no Lean: uses tests/fixtures/basics.ndjson
 | `src/doc.rs` | Theorems, definitions, appendix |
 | `src/exact.rs` | The exact listing |
 
-To publish binaries, push a tag such as `v1.0.0`.
+To publish a release, set the version in `Cargo.toml`, then run the **Release** workflow
+from the Actions tab.
 
 ## License
 

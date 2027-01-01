@@ -9,3 +9,4 @@ First release.
 - Definitions are stated through Lean's own defining equations.
 - Nothing is truncated: long expressions are given names.
 - Logo, contributing guide, security policy and issue templates.
+- Binaries for Windows, Linux and macOS, and sample papers.

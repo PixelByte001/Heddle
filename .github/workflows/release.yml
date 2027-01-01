@@ -1,49 +1,118 @@
-# Push a tag such as v1.0.0 to publish binaries on the releases page.
+# Builds Heddle for every platform and publishes a release with the binaries and sample papers.
+#
+# Run it from the Actions tab ("Release" > "Run workflow"): the version is read from Cargo.toml.
+# Pushing a tag such as v1.0.0 does the same.
 name: Release
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  create:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - run: gh release create "$GITHUB_REF_NAME" --title "Heddle ${GITHUB_REF_NAME#v}" --generate-notes
+      - id: v
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"; exit 1
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists. Raise the version in Cargo.toml, or delete that release and its tag."; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   binaries:
-    needs: create
+    needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            name: linux-x86_64
-          - os: macos-latest
-            name: macos-arm64
-          - os: windows-latest
-            name: windows-x86_64
+          # musl gives Linux binaries that do not depend on the system's C library version
+          - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, name: macos-arm64, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, name: macos-x86_64, target: x86_64-apple-darwin }
+          - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - run: cargo test --release
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --release --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
       - name: Package
         shell: bash
         run: |
-          bin=heddle; [[ "$RUNNER_OS" == Windows ]] && bin=heddle.exe
-          mkdir "heddle-${{ matrix.name }}"
-          cp "target/release/$bin" README.md LICENSE NOTICE "heddle-${{ matrix.name }}/"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            7z a "heddle-${{ matrix.name }}.zip" "heddle-${{ matrix.name }}"
+          dir="heddle-${{ matrix.name }}"
+          bin=heddle; [ "$RUNNER_OS" = Windows ] && bin=heddle.exe
+          mkdir "$dir"
+          cp "target/${{ matrix.target }}/release/$bin" README.md LICENSE NOTICE "$dir/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$dir.zip" "$dir"
           else
-            tar czf "heddle-${{ matrix.name }}.tar.gz" "heddle-${{ matrix.name }}"
+            tar czf "$dir.tar.gz" "$dir"
           fi
-      - name: Upload
-        shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" heddle-${{ matrix.name }}.*[pz]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.name }}
+          path: heddle-${{ matrix.name }}.*[pz]
+          if-no-files-found: error
+
+  examples:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked
+      - name: Install Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install LaTeX
+        run: sudo apt-get update && sudo apt-get install -y texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended cm-super
+      - name: Translate and typeset the examples
+        run: |
+          for f in examples/*.lean; do
+            name=$(basename "$f" .lean)
+            ./target/release/heddle "$f" -o "heddle-examples/$name" --pdf
+            cp "$f" "heddle-examples/$name/"
+          done
+          zip -r heddle-examples.zip heddle-examples
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-examples
+          path: heddle-examples.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, binaries, examples]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          cd dist
+          sha256sum heddle-* > SHA256SUMS
+          gh release create "$TAG" heddle-* SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Heddle ${TAG#v}" --generate-notes
