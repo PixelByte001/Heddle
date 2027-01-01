@@ -1,0 +1,47 @@
+# Translate Lean code on GitHub's machines: put it in this repository (for example in `lean/`),
+# then run this workflow from the Actions tab and download the result.
+name: Translate
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: A .lean file, a folder, or a Lake project
+        default: examples/Basics.lean
+      pdf:
+        description: Typeset PDFs as well
+        type: boolean
+        default: true
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release
+      - name: Install Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch prebuilt Mathlib, if the project uses it
+        env:
+          TARGET: ${{ inputs.path }}
+        run: |
+          if [ -d "$TARGET" ] && grep -qs mathlib "$TARGET"/lakefile.*; then
+            cd "$TARGET" && lake exe cache get
+          fi
+      - name: Install LaTeX
+        if: inputs.pdf
+        run: sudo apt-get update && sudo apt-get install -y texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended cm-super
+      - name: Translate
+        env:
+          TARGET: ${{ inputs.path }}
+          PDF: ${{ inputs.pdf }}
+        run: |
+          flags=(); [ "$PDF" = true ] && flags+=(--pdf)
+          ./target/release/heddle "$TARGET" -o out "${flags[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: translation
+          path: out/
