@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A sum, product or count over all elements of a type names the type instead of writing "univ".
+- Instance arguments that are propositions, such as `NeZero q`, are stated as assumptions,
+  not as cases of the definition or as factors of its type.
+- `NeZero n` is written "n ≠ 0".
+
 ## 1.0.0
 
 First release.
