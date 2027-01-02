@@ -308,7 +308,8 @@ impl Tr {
                 continue;
             }
             flush(&mut group, &mut lines);
-            if prop && bi != Bi::Inst {
+            // An instance argument that is a proposition is an assumption like any other.
+            if prop && (bi != Bi::Inst || head.as_deref().and_then(class_phrase).is_none()) {
                 let t = self.tag(x);
                 let that = if described.starts_with('a') { "" } else { "that " };
                 lines.push(format!("Assume {that}{described}~({t})."));
@@ -462,6 +463,17 @@ impl Tr {
             }
         }
         let symbol = self.symbol(n);
+        // Instance assumptions are stated once, before the equations, together with the
+        // arguments they speak about. That needs every equation to leave those arguments
+        // as plain variables.
+        let upto = self.assumption_prefix(d.ty);
+        let mut hoist = upto;
+        for i in 0.. {
+            let Some(lemma) = self.equation_lemma(n, i) else { break };
+            if hoist > 0 && !self.leaves_plain(lemma, hoist) {
+                hoist = 0;
+            }
+        }
         let (mut lines, mut shared, mut ty) = (vec![], vec![], d.ty);
         let mut applied: Vec<String> = vec![];
         while let Term::Pi(nm, dom, body, bi) = *self.k.env.t(ty) {
@@ -469,22 +481,31 @@ impl Tr {
                 Term::Sort(l) => Some(self.sort_noun(l)),
                 _ => None,
             };
-            if sort.is_none() && bi != Bi::Inst {
+            if sort.is_none() && bi != Bi::Inst && shared.len() >= hoist {
                 break;
             }
+            let prop = sort.is_none() && self.k.is_prop(dom);
             let phrase = self.k.env.head_const(dom).and_then(|c| class_phrase(self.k.env.n(c)));
             let carrier = self.k.env.spine(dom).1.first().copied();
             let described = match (sort, phrase, carrier) {
                 (Some(_), ..) => String::new(),
                 (None, Some(p), Some(c)) => format!("Assume that ${}$ is {p}.", self.math(c, 0)),
-                _ => format!("Assume given the structure ${}$.", self.math(dom, 0)),
+                _ if prop => {
+                    let s = self.statement(dom);
+                    let that = if s.starts_with('a') { "" } else { "that " };
+                    format!("Assume {that}{s}.")
+                }
+                _ if bi == Bi::Inst => format!("Assume given the structure ${}$.", self.math(dom, 0)),
+                _ => String::new(),
             };
+            let set = if sort.is_none() && described.is_empty() { self.math(dom, 0) } else { String::new() };
             let (x, name, rest) = self.open(nm, dom, body, None);
             lines.push(match sort {
                 Some(noun) => format!("Let ${}$ be {noun}.", ident(&name)),
+                None if described.is_empty() => format!(r"Let ${} \in {set}$.", ident(&name)),
                 None => described,
             });
-            if bi == Bi::Default {
+            if bi == Bi::Default && !prop {
                 applied.push(ident(&name));
             }
             shared.push((x, dom));
@@ -494,7 +515,7 @@ impl Tr {
         let mut rows = vec![];
         for i in 0.. {
             let Some(lemma) = self.equation_lemma(n, i) else { break };
-            rows.push(self.equation_row(lemma, &shared));
+            rows.push(self.equation_row(lemma, &shared, hoist));
         }
         let lines = if lines.is_empty() { String::new() } else { lines.join(" ") + "\n" };
         let body = display(&rows);
@@ -518,6 +539,39 @@ impl Tr {
         single && !["Prod", "PProd", "MProd", "Sigma", "PSigma", "Subtype", "And", "Fin"].contains(&self.k.env.n(owner))
     }
 
+    /// How many leading arguments there are up to the last instance that is a proposition.
+    fn assumption_prefix(&mut self, mut ty: E) -> usize {
+        let mark = self.mark();
+        let (mut count, mut upto) = (0, 0);
+        while let Term::Pi(nm, dom, body, bi) = *self.k.env.t(ty) {
+            count += 1;
+            if bi == Bi::Inst && self.k.is_prop(dom) {
+                upto = count;
+            }
+            ty = self.open(nm, dom, body, None).2;
+        }
+        self.release(mark);
+        upto
+    }
+
+    /// Whether the left side of an equation passes its first `count` variables on unchanged.
+    fn leaves_plain(&mut self, mut t: E, count: usize) -> bool {
+        let mark = self.mark();
+        let mut vars = vec![];
+        while let Term::Pi(nm, dom, body, _) = *self.k.env.t(t) {
+            let (x, _, rest) = self.open(nm, dom, body, None);
+            vars.push(x);
+            t = rest;
+        }
+        let (_, args) = self.k.env.spine(t);
+        let plain = args.len() == 3 && vars.len() >= count && {
+            let (_, left) = self.k.env.spine(args[1]);
+            left.len() >= count && left[..count] == vars[..count]
+        };
+        self.release(mark);
+        plain
+    }
+
     /// The i-th equation, if the export carries it (as `_heddle_eq.f.e0`, …).
     fn equation_lemma(&self, n: N, i: usize) -> Option<E> {
         let full = self.k.env.n(n);
@@ -529,19 +583,22 @@ impl Tr {
         self.k.env.decls.get(&e).map(|d| d.ty)
     }
 
-    fn equation_row(&mut self, mut t: E, shared: &[(E, E)]) -> String {
+    fn equation_row(&mut self, mut t: E, shared: &[(E, E)], hoist: usize) -> String {
         let mark = self.mark();
         let mut conditions = vec![];
+        // Instance assumptions that could not be stated beforehand. They are not case distinctions.
+        let mut given = vec![];
         let mut next = 0;
         while let Term::Pi(nm, dom, body, bi) = *self.k.env.t(t) {
             // The parameters introduced above are reused.
-            if next < shared.len() && (bi == Bi::Inst || matches!(self.k.env.t(dom), Term::Sort(_))) {
+            if next < shared.len() && (next < hoist || bi == Bi::Inst || matches!(self.k.env.t(dom), Term::Sort(_))) {
                 t = self.k.env.inst(body, shared[next].0);
                 next += 1;
                 continue;
             }
             if self.k.is_prop(dom) {
-                conditions.push(self.logic(dom, 0));
+                let c = self.logic(dom, 0);
+                if bi == Bi::Inst { &mut given } else { &mut conditions }.push(c);
             }
             t = self.open(nm, dom, body, None).2;
         }
@@ -557,6 +614,11 @@ impl Tr {
             (self.logic(t, 0), String::new(), conditions.join(r" \text{ and } "))
         };
         self.release(mark);
+        let mut row = row;
+        if !given.is_empty() {
+            let side = if row.1.is_empty() { &mut row.0 } else { &mut row.1 };
+            *side += &format!(r" \quad (\text{{given }} {})", given.join(r" \text{ and } "));
+        }
         if row.1.starts_with(r"\Longleftrightarrow") {
             let c = if row.2.is_empty() { String::new() } else { format!(r" && \text{{if }} {}", row.2) };
             return format!("{} &{}{c}", row.0, row.1);

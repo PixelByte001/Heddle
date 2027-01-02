@@ -478,7 +478,8 @@ impl Tr {
                     return self.logic(e, ctx);
                 }
                 let dependent = self.k.env.uses(body, 0, &mut HashSet::new());
-                let t = self.math(ty, 31);
+                // A proposition as a domain is bracketed, so that it cannot be read as part of the product.
+                let t = if self.k.is_prop(ty) { format!("({})", self.math(ty, 0)) } else { self.math(ty, 31) };
                 let (_, name, b) = self.open(n, ty, body, None);
                 let b = self.math(b, 30);
                 let s = if dependent { format!(r"\prod_{{{} \in {t}}} {b}", ident(&name)) } else { format!(r"{t} \to {b}") };
@@ -778,6 +779,12 @@ impl Tr {
                 let op = if name == "Finset.sum" { r"\sum" } else { r"\prod" };
                 let (v, body) = self.bound(f);
                 (paren(format!(r"{op}_{{{v} \in {set}}} {body}"), 67, ctx), 2)
+            }
+            // The set of all elements is named by its type: "univ" alone does not say of what.
+            ("Finset.univ" | "Set.univ", _, _) if !all.is_empty() => (self.math(all[0], ctx), 0),
+            ("NeZero", Some(a), _) => {
+                let a = self.math(a, 51);
+                (paren(format!(r"{a} \ne 0"), 50, ctx), 1)
             }
             ("Finset.range", Some(n), _) => (format!(r"\{{0, \dots, {} - 1\}}", self.math(n, 65)), 1),
             ("setOf" | "Set.setOf", Some(p), _) => {

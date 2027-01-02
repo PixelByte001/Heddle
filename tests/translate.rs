@@ -86,3 +86,49 @@ fn the_exact_listing_has_every_declaration() {
     }
     assert!(e.contains("depends on `sorry`"));
 }
+
+/// `tests/fixtures/library.ndjson` comes from `tests/fixtures/library/`: declarations that use
+/// names from a library (a stand-in for Mathlib) and instance arguments that are propositions.
+fn library_paper() -> &'static str {
+    static OUTPUT: OnceLock<String> = OnceLock::new();
+    OUTPUT.get_or_init(|| {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let dir = std::env::temp_dir().join(format!("heddle-test-library-{}", std::process::id()));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_heddle"));
+        c.arg(format!("{root}/tests/fixtures/library.ndjson")).arg("-o").arg(&dir);
+        for n in ["unitSum", "unitCount", "half", "shift", "pick", "ne"] {
+            c.args(["--only", n]);
+        }
+        assert!(c.status().expect("heddle runs").success());
+        let tex = std::fs::read_to_string(dir.join("library.tex")).expect("output written");
+        let _ = std::fs::remove_dir_all(&dir);
+        tex
+    })
+}
+
+#[test]
+fn a_sum_over_all_elements_names_the_type() {
+    assert!(block(library_paper(), "unitSum").contains(r"\sum_{u \in \operatorname{Units}(p)}"));
+    assert!(block(library_paper(), "unitCount").contains(r"\lvert \operatorname{Units}(p) \rvert"));
+}
+
+#[test]
+fn an_instance_assumption_is_not_a_case_distinction() {
+    for name in ["half", "shift"] {
+        let b = block(library_paper(), name);
+        assert!(b.contains(r"Assume that $q \ne 0$."), "{b}");
+        assert!(!b.contains(r"\text{if }") && !b.contains(r"\prod"), "{b}");
+    }
+}
+
+#[test]
+fn an_assumption_about_a_matched_argument_stays_with_its_equation() {
+    let b = block(library_paper(), "pick");
+    assert!(b.contains(r"\text{given } n + 1 \ne 0") && !b.contains(r"\text{if }"), "{b}");
+}
+
+#[test]
+fn an_instance_assumption_of_a_theorem_is_assumed() {
+    let b = block(library_paper(), "ne");
+    assert!(b.contains(r"Assume that $q \ne 0$") && !b.contains("$$"), "{b}");
+}
